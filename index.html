@@ -2785,6 +2785,14 @@ function renderProfileView() {
 }
 
 /* --- 12. SETTINGS + ARCHITECTURE BLUEPRINT --- */
+function accountStatusLine() {
+  const uid = window.CV && window.CV.currentUid;
+  const email = state.user.email && state.user.email !== DEFAULT_STATE.user.email ? state.user.email : '';
+  if (!uid) return 'Not signed in. Progress is kept on this device only.';
+  const who = email ? escapeHtml(email) : 'Guest account';
+  return `Signed in as <span class="text-cyber-cyan">${who}</span> \u00b7 progress synced to your account`;
+}
+
 function renderSettingsView() {
   return `
     <div class="max-w-3xl mx-auto space-y-6">
@@ -2824,7 +2832,7 @@ function renderSettingsView() {
       <div class="glass rounded-2xl p-6 flex flex-wrap items-center justify-between gap-3 border border-rose-500/25">
         <div>
           <div class="text-sm font-bold text-white">Account & Cloud Progress</div>
-          <div class="text-xs text-slate-400">Signed in as <span class="text-cyber-cyan">${escapeHtml(window.CV && window.CV.currentUid && !state.user.email ? 'Guest account' : (state.user.email || 'Guest account'))}</span> · progress synced to your account</div>
+          <div class="text-xs text-slate-400">${accountStatusLine()}</div>
         </div>
         <div class="flex gap-2">
           <button id="signout-btn" class="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-bold text-white">Sign Out</button>
