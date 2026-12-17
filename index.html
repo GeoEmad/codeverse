@@ -3613,6 +3613,44 @@ async function pushState(snapshot) {
   }
 }
 
+function decodeValue(v) {
+  if (!v || typeof v !== 'object') return v;
+  if ('nullValue' in v) return null;
+  if ('booleanValue' in v) return v.booleanValue;
+  if ('integerValue' in v) return Number(v.integerValue);
+  if ('doubleValue' in v) return v.doubleValue;
+  if ('stringValue' in v) return v.stringValue;
+  if ('timestampValue' in v) return v.timestampValue;
+  if ('arrayValue' in v) return ((v.arrayValue && v.arrayValue.values) || []).map(decodeValue);
+  if ('mapValue' in v) return decodeFields((v.mapValue && v.mapValue.fields) || {});
+  return null;
+}
+function decodeFields(fields) {
+  const out = {};
+  Object.keys(fields || {}).forEach((k) => { out[k] = decodeValue(fields[k]); });
+  return out;
+}
+
+// Read the user document straight from the Firestore REST API. The SDK's own decoder
+// throws on an empty array field (defeatedBosses starts empty), so we decode it here.
+async function readUserDoc(uid) {
+  const user = CV._auth && CV._auth.currentUser;
+  if (!user) return { ok: false, code: 'auth/no-user' };
+  let token;
+  try { token = await user.getIdToken(); } catch (e) { return { ok: false, code: 'auth/token' }; }
+  const url = 'https://firestore.googleapis.com/v1/projects/' + firebaseConfig.projectId +
+    '/databases/(default)/documents/users/' + encodeURIComponent(uid);
+  let res;
+  try { res = await fetch(url, { headers: { Authorization: 'Bearer ' + token } }); }
+  catch (e) { return { ok: false, code: 'network' }; }
+  if (res.status === 404) return { ok: true, exists: false };
+  if (!res.ok) return { ok: false, code: 'http/' + res.status };
+  try {
+    const json = await res.json();
+    return { ok: true, exists: true, data: decodeFields(json.fields) };
+  } catch (e) { return { ok: false, code: 'decode' }; }
+}
+
 function applyRemote(data) {
   if (!window.CV_HOOKS) return;
   window.CV_HOOKS.applyState(stripMeta(data));
@@ -3621,21 +3659,16 @@ function applyRemote(data) {
 CV.refreshFromServer = async function () {
   if (!CV.currentUid || !CV.hydrated || !CV._db) return;
   if (CV._timer) return;                       // a local save is queued; do not stomp it
-  const { doc, getDoc } = CV._api;
-  try {
-    const snap = await getDoc(doc(CV._db, 'users', CV.currentUid));
-    if (!snap.exists()) return;
-    const incoming = stripMeta(snap.data());
-    const local = currentState();
-    if (local && JSON.stringify(incoming) === JSON.stringify(local)) return;
-    applyRemote(incoming);
-  } catch (err) {
-    console.warn('[codeverse] refresh skipped', (err && err.code) || err);
-  }
+  const read = await readUserDoc(CV.currentUid);
+  if (!read.ok || !read.exists) return;
+  const incoming = stripMeta(read.data);
+  const local = currentState();
+  if (local && JSON.stringify(incoming) === JSON.stringify(local)) return;
+  applyRemote(incoming);
 };
 
 async function bootstrap(user) {
-  const { doc, getDoc, setDoc } = CV._api;
+  const { doc, setDoc } = CV._api;
   CV.currentUid = user.uid;
   CV.hydrated = false;
   refreshLegacyFlag();
@@ -3643,13 +3676,13 @@ async function bootstrap(user) {
   let data = null;
   let exists = false;
   let readOk = true;
-  try {
-    const snap = await getDoc(ref);
-    exists = snap.exists();
-    if (exists) data = snap.data();
-  } catch (err) {
+  const read = await readUserDoc(user.uid);
+  if (read.ok) {
+    exists = read.exists;
+    if (exists) data = read.data;
+  } else {
     readOk = false;
-    CV.lastReadError = (err && err.code) || String(err);
+    CV.lastReadError = read.code;
   }
 
   if (exists && data) {
