@@ -3474,6 +3474,10 @@ window.CV_HOOKS = {
     const next = mergeState(incoming);
     if (JSON.stringify(next) === JSON.stringify(state)) return;
     state = next;
+    try {
+      const uid = window.CV && window.CV.currentUid;
+      if (uid) localStorage.setItem(uidStorageKey(uid), JSON.stringify(next));
+    } catch (e) {}
     applyTheme();
     render();
   },
@@ -3522,6 +3526,7 @@ const CV = window.CV = {
 };
 CV.whenReady = () => (CV.ready ? Promise.resolve() : new Promise((res) => CV._readyWaiters.push(res)));
 CV.isSignedIn = () => !!CV.currentUid;
+CV._signingIn = false;
 
 function markReady(err) {
   CV.ready = true;
@@ -3618,16 +3623,23 @@ async function bootstrap(user) {
   const ref = doc(CV._db, 'users', user.uid);
   let data = null;
   let exists = false;
+  let readOk = true;
   try {
     const snap = await getDoc(ref);
     exists = snap.exists();
     if (exists) data = snap.data();
   } catch (err) {
+    readOk = false;
     CV.lastReadError = (err && err.code) || String(err);
   }
 
   if (exists && data) {
     applyRemote(data);
+  } else if (!readOk) {
+    // Could not reach the server: keep what this device has and never write,
+    // so a failed read cannot clobber the account's real document.
+    const cached = readUidCache(user.uid);
+    if (cached) applyRemote(cached);
   } else {
     const legacy = takeLegacyBlob(user.uid);
     const base = legacy || readUidCache(user.uid) || clone(window.CV_HOOKS.getState() || {});
@@ -3698,6 +3710,7 @@ CV.ensureSignedIn = async function () {
 
 CV.signUp = async function (email, password, name) {
   await CV.whenReady();
+  CV._signingIn = true;
   const { EmailAuthProvider, createUserWithEmailAndPassword, linkWithCredential, updateProfile, signInWithEmailAndPassword } = CV._api;
   CV.pendingIdentity = { email, name };
   const current = CV._auth.currentUser;
@@ -3720,19 +3733,23 @@ CV.signUp = async function (email, password, name) {
       await bootstrap(res.user);
     }
     await waitHydrated();
-  } finally { CV.pendingIdentity = null; }
+  } finally { CV.pendingIdentity = null; CV._signingIn = false; }
 };
 
 CV.signIn = async function (email, password) {
   await CV.whenReady();
+  CV._signingIn = true;
   const { signInWithEmailAndPassword } = CV._api;
-  const res = await signInWithEmailAndPassword(CV._auth, email, password);
-  await bootstrap(res.user);
-  await waitHydrated();
+  try {
+    const res = await signInWithEmailAndPassword(CV._auth, email, password);
+    await bootstrap(res.user);
+    await waitHydrated();
+  } finally { CV._signingIn = false; }
 };
 
 CV.signInWithGoogle = async function () {
   await CV.whenReady();
+  CV._signingIn = true;
   const { GoogleAuthProvider, signInWithPopup, linkWithPopup } = CV._api;
   const provider = new GoogleAuthProvider();
   const current = CV._auth.currentUser;
@@ -3753,7 +3770,7 @@ CV.signInWithGoogle = async function () {
     CV.pendingIdentity = { name: u.displayName || null, email: u.email || null };
     await bootstrap(u);
     await waitHydrated();
-  } finally { CV.pendingIdentity = null; }
+  } finally { CV.pendingIdentity = null; CV._signingIn = false; }
 };
 
 CV.sendReset = async function (email) {
@@ -3800,6 +3817,7 @@ CV.signOut = async function () {
           bootstrap(user).catch((err) => console.warn('[codeverse] bootstrap failed', err && err.code));
         }
       } else {
+        if (CV._signingIn) return;                       // transient null while a sign-in is still resolving
         if (CV._unsub) { CV._unsub(); CV._unsub = null; }
         CV.currentUid = null;
         CV.hydrated = false;
