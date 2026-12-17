@@ -2790,10 +2790,7 @@ function accountStatusLine() {
   const email = state.user.email && state.user.email !== DEFAULT_STATE.user.email ? state.user.email : '';
   if (!uid) return 'Not signed in. Progress is kept on this device only.';
   const who = email ? escapeHtml(email) : 'Guest account';
-  const sync = (window.CV && window.CV.lastWriteError)
-    ? 'saved on this device, waiting to sync'
-    : 'progress synced to your account';
-  return `Signed in as <span class="text-cyber-cyan">${who}</span> \u00b7 ${sync}`;
+  return `Signed in as <span class="text-cyber-cyan">${who}</span>`;
 }
 
 function renderSettingsView() {
@@ -3465,6 +3462,12 @@ function bindPageEvents() {
   }
 }
 
+document.addEventListener('codeverse-save-error', () => {
+  if (window.__cvSaveWarned) return;
+  window.__cvSaveWarned = true;
+  showToast('Progress is saved on this device, but the server copy failed. Retrying in the background.', 'error');
+});
+
 window.CV_HOOKS = {
   getState: () => state,
   applyState: (incoming) => {
@@ -3581,10 +3584,11 @@ async function pushState(snapshot) {
   const { doc, setDoc } = CV._api;
   try {
     await setDoc(doc(CV._db, 'users', CV.currentUid), docPayload(snapshot));
-    CV.lastWriteError = null;
+    if (CV.lastWriteError) { CV.lastWriteError = null; window.__cvSaveWarned = false; }
   } catch (err) {
     CV.lastWriteError = (err && err.code) || String(err);
     console.warn('[codeverse] save failed, will retry', CV.lastWriteError);
+    try { document.dispatchEvent(new CustomEvent('codeverse-save-error', { detail: CV.lastWriteError })); } catch (e) {}
     setTimeout(() => { if (CV.currentUid) pushState(clone(currentState() || snapshot)); }, 4000);
   }
 }
