@@ -3527,6 +3527,7 @@ const CV = window.CV = {
 CV.whenReady = () => (CV.ready ? Promise.resolve() : new Promise((res) => CV._readyWaiters.push(res)));
 CV.isSignedIn = () => !!CV.currentUid;
 CV._signingIn = false;
+CV._hadUser = false;
 
 function markReady(err) {
   CV.ready = true;
@@ -3785,6 +3786,7 @@ CV.signOut = async function () {
   clearTimeout(CV._timer);
   CV.hydrated = false;
   CV.currentUid = null;
+  CV._hadUser = false;
   await CV._api.signOut(CV._auth);
   if (window.CV_HOOKS) window.CV_HOOKS.onSignedOut();
 };
@@ -3813,6 +3815,7 @@ CV.signOut = async function () {
 
     authMod.onAuthStateChanged(CV._auth, (user) => {
       if (user) {
+        CV._hadUser = true;
         if (user.uid !== CV.currentUid || !CV.hydrated) {
           bootstrap(user).catch((err) => console.warn('[codeverse] bootstrap failed', err && err.code));
         }
@@ -3821,6 +3824,10 @@ CV.signOut = async function () {
         if (CV._unsub) { CV._unsub(); CV._unsub = null; }
         CV.currentUid = null;
         CV.hydrated = false;
+        // No session at boot: keep what this browser already had, so a visitor's
+        // pre-Firebase progress is not wiped before they get the chance to claim it.
+        if (!CV._hadUser) return;
+        CV._hadUser = false;
         if (window.CV_HOOKS) window.CV_HOOKS.onSignedOut();
       }
     });
