@@ -3618,17 +3618,21 @@ function applyRemote(data) {
   window.CV_HOOKS.applyState(stripMeta(data));
 }
 
-function subscribe(uid) {
-  const { doc, onSnapshot } = CV._api;
-  if (CV._unsub) { CV._unsub(); CV._unsub = null; }
-  CV._unsub = onSnapshot(doc(CV._db, 'users', uid), (snap) => {
+CV.refreshFromServer = async function () {
+  if (!CV.currentUid || !CV.hydrated || !CV._db) return;
+  if (CV._timer) return;                       // a local save is queued; do not stomp it
+  const { doc, getDoc } = CV._api;
+  try {
+    const snap = await getDoc(doc(CV._db, 'users', CV.currentUid));
     if (!snap.exists()) return;
     const incoming = stripMeta(snap.data());
     const local = currentState();
-    if (local && JSON.stringify(incoming) === JSON.stringify(local)) return;   // echo of our own write
+    if (local && JSON.stringify(incoming) === JSON.stringify(local)) return;
     applyRemote(incoming);
-  }, (err) => console.warn('[codeverse] live sync paused', err && err.code));
-}
+  } catch (err) {
+    console.warn('[codeverse] refresh skipped', (err && err.code) || err);
+  }
+};
 
 async function bootstrap(user) {
   const { doc, getDoc, setDoc } = CV._api;
@@ -3690,7 +3694,6 @@ async function bootstrap(user) {
   }
 
   CV.hydrated = true;
-  subscribe(user.uid);
   window.CV_HOOKS.onSignedIn();
 }
 
@@ -3796,7 +3799,6 @@ CV.sendReset = async function (email) {
 
 CV.signOut = async function () {
   await CV.whenReady();
-  if (CV._unsub) { CV._unsub(); CV._unsub = null; }
   clearTimeout(CV._timer);
   CV.hydrated = false;
   CV.currentUid = null;
@@ -3811,19 +3813,11 @@ CV.signOut = async function () {
     const [appMod, authMod, fsMod] = await Promise.all([
       import(SDK_BASE + 'firebase-app.js'),
       import(SDK_BASE + 'firebase-auth.js'),
-      import(SDK_BASE + 'firebase-firestore.js')
+      import(SDK_BASE + 'firebase-firestore-lite.js')
     ]);
     const app = appMod.initializeApp(firebaseConfig);
     CV._auth = authMod.getAuth(app);
-    let db;
-    try {
-      db = fsMod.initializeFirestore(app, {
-        localCache: fsMod.persistentLocalCache({ tabManager: fsMod.persistentSingleTabManager({}) })
-      });
-    } catch (e) {
-      db = fsMod.getFirestore(app);
-    }
-    CV._db = db;
+    CV._db = fsMod.getFirestore(app);
     CV._api = Object.assign({}, appMod, authMod, fsMod);
     markReady(null);
 
@@ -3835,7 +3829,6 @@ CV.signOut = async function () {
         }
       } else {
         if (CV._signingIn) return;                       // transient null while a sign-in is still resolving
-        if (CV._unsub) { CV._unsub(); CV._unsub = null; }
         CV.currentUid = null;
         CV.hydrated = false;
         // No session at boot: keep what this browser already had, so a visitor's
@@ -3846,6 +3839,8 @@ CV.signOut = async function () {
       }
     });
 
+    window.addEventListener('focus', () => CV.refreshFromServer());
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) CV.refreshFromServer(); });
     window.addEventListener('online', () => {
       if (CV.currentUid && CV.hydrated) {
         const st = currentState();
