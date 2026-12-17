@@ -3556,7 +3556,10 @@ function stripMeta(data) {
 function docPayload(st) {
   const p = stripMeta(clone(st));
   p._schema = SCHEMA;
-  p._updatedAt = CV._api.serverTimestamp();
+  // A plain number, not a serverTimestamp sentinel: with the persistent local cache
+  // the sentinel trips an SDK assertion while diffing snapshots ("r.every is not a
+  // function"), which silently fails the write.
+  p._updatedAt = Date.now();
   return p;
 }
 
