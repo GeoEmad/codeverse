@@ -2793,6 +2793,10 @@ function accountStatusLine() {
   return `Signed in as <span class="text-cyber-cyan">${who}</span>`;
 }
 
+function isGuestAccount() {
+  return !!(window.CV && window.CV.isAnonymous && window.CV.isAnonymous());
+}
+
 function renderSettingsView() {
   return `
     <div class="max-w-3xl mx-auto space-y-6">
@@ -2835,6 +2839,7 @@ function renderSettingsView() {
           <div class="text-xs text-slate-400">${accountStatusLine()}</div>
         </div>
         <div class="flex gap-2">
+          ${isGuestAccount() ? '<button id="upgrade-account-btn" class="px-4 py-2 rounded-xl bg-cyber-cyan/20 hover:bg-cyber-cyan/35 border border-cyan-400/40 text-xs font-bold text-cyan-200">Save Progress to an Account</button>' : ''}
           <button id="signout-btn" class="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-bold text-white">Sign Out</button>
           <button id="export-progress-btn" class="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-bold text-white">Export JSON</button>
           <button id="reset-progress-btn" class="px-4 py-2 rounded-xl bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/40 text-xs font-bold text-rose-200">Reset Progress</button>
@@ -3424,6 +3429,11 @@ function bindPageEvents() {
     document.getElementById('setting-social').onchange = (e) => { state.settings.socialEnabled = e.target.checked; saveState(); showToast('Social privacy preference updated.', 'info'); };
     document.getElementById('setting-streak').onchange = (e) => { state.settings.forgivingStreak = e.target.checked; saveState(); };
     document.getElementById('copy-schema-btn').onclick = () => copyText(DB_SCHEMA_BLUEPRINT);
+    const upgradeBtn = document.getElementById('upgrade-account-btn');
+    if (upgradeBtn) upgradeBtn.onclick = () => {
+      showToast('Add an email and password to keep this progress everywhere.', 'info');
+      doNavigate('auth');
+    };
     const signoutBtn = document.getElementById('signout-btn');
     if (signoutBtn) signoutBtn.onclick = () => {
       if (!window.CV) { showToast('Not connected to the server.', 'error'); return; }
@@ -3526,6 +3536,7 @@ const CV = window.CV = {
 };
 CV.whenReady = () => (CV.ready ? Promise.resolve() : new Promise((res) => CV._readyWaiters.push(res)));
 CV.isSignedIn = () => !!CV.currentUid;
+CV.isAnonymous = () => !!(CV._auth && CV._auth.currentUser && CV._auth.currentUser.isAnonymous);
 CV._signingIn = false;
 CV._hadUser = false;
 
